@@ -8,6 +8,36 @@ template<typename T>
 using Vector = ::alloc::vec::Vec<T>;
 static_assert(__LDBL_MANT_DIG__ > 53);
 constexpr long double tau = 6.283185307179586476925286766559005768L;
+TEST(Dct, Inverse8x8) {
+    array<f64, 64> coefficients {};
+    array<f64, 64> samples {};
+    coefficients[usize(0)] = f64(1000);
+    inverse_dct_8x8(coefficients, samples);
+    for (auto value : samples.as_slice()) EXPECT_LE((value - f64(125)).abs(), f64(1e-12));
+
+    for (usize k {}; k < usize(64); ++k) {
+        coefficients[k] = f64(static_cast<int>((k.to_primitive() * 37) % 101) - 50);
+    }
+    auto basis = [](unsigned position, unsigned frequency) -> long double {
+        return frequency == 0 ? 1 / __builtin_sqrtl(8)
+                              : __builtin_cosl((2 * position + 1) * frequency * tau / 32) / 2;
+    };
+    auto in_place = coefficients;
+    inverse_dct_8x8(in_place, in_place);
+    for (unsigned y = 0; y < 8; ++y) {
+        for (unsigned x = 0; x < 8; ++x) {
+            long double expected = 0;
+            for (unsigned v = 0; v < 8; ++v) {
+                for (unsigned u = 0; u < 8; ++u) {
+                    expected +=
+                        basis(x, u) * basis(y, v) * coefficients[usize(v * 8 + u)].to_primitive();
+                }
+            }
+            EXPECT_LE(__builtin_fabsl(in_place[usize(y * 8 + x)].to_primitive() - expected),
+                      1e-12L);
+        }
+    }
+}
 struct Reference {
     long double re {}, im {};
 };
