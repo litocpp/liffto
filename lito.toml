@@ -28,6 +28,7 @@ name = "codegen"
 sources = ["examples/codegen.cpp"]
 
 [profile.base]
+safety = true
 exceptions = false
 rtti = false
 

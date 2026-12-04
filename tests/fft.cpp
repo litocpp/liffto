@@ -177,12 +177,9 @@ void matrix() {
                     }
                     for (bool inverse : array<decltype(false), 2> { false, true }) {
                         auto expected = dft(input.as_slice(), inverse, scale(n, mode, inverse));
-                        auto status   = inverse ? plan.inverse(input.as_slice(),
-                                                               output.as_mut_slice().as_mut_ref(),
-                                                               workspace)
-                                                : plan.forward(input.as_slice(),
-                                                               output.as_mut_slice().as_mut_ref(),
-                                                               workspace);
+                        auto status =
+                            inverse ? plan.inverse(input.as_slice(), output.deref_mut(), workspace)
+                                    : plan.forward(input.as_slice(), output.deref_mut(), workspace);
                         ASSERT_TRUE(status.is_ok());
                         verify<T>(output.as_slice(),
                                   expected.as_slice(),
@@ -191,12 +188,9 @@ void matrix() {
                                   scale(n, mode, inverse),
                                   accuracy);
                     }
-                    ASSERT_TRUE(plan.forward(input.as_slice(),
-                                             output.as_mut_slice().as_mut_ref(),
-                                             workspace)
-                                    .is_ok());
-                    ASSERT_TRUE(plan.inverse_in_place(output.as_mut_slice().as_mut_ref(), workspace)
-                                    .is_ok());
+                    ASSERT_TRUE(
+                        plan.forward(input.as_slice(), output.deref_mut(), workspace).is_ok());
+                    ASSERT_TRUE(plan.inverse_in_place(output.deref_mut(), workspace).is_ok());
                     auto expected = filled<Reference>(n);
                     auto factor   = mode == Normalization::None ? n : 1;
                     for (usize i; i < input.len(); ++i)
@@ -237,9 +231,7 @@ void large_cases() {
             for (size_t i = 0; i < n; ++i)
                 input[usize(i)] = { T(static_cast<int>((i * 17) % 101) - 50) / T(50),
                                     T(static_cast<int>((i * 31) % 127) - 63) / T(64) };
-            ASSERT_TRUE(
-                plan.forward(input.as_slice(), output.as_mut_slice().as_mut_ref(), workspace)
-                    .is_ok());
+            ASSERT_TRUE(plan.forward(input.as_slice(), output.deref_mut(), workspace).is_ok());
             if (n <= 2089) {
                 auto expected = dft(input.as_slice(), false, 1);
                 verify<T>(output.as_slice(),
@@ -259,8 +251,7 @@ void large_cases() {
             }
             EXPECT_LE(__builtin_fabsl(spectrum / n - energy) / energy,
                       sizeof(T) == 4 ? 1e-5L : 1e-12L);
-            ASSERT_TRUE(
-                plan.inverse_in_place(output.as_mut_slice().as_mut_ref(), workspace).is_ok());
+            ASSERT_TRUE(plan.inverse_in_place(output.deref_mut(), workspace).is_ok());
             auto expected = filled<Reference>(n);
             for (usize i; i < input.len(); ++i)
                 expected[i] = { input[i].re.to_primitive(), input[i].im.to_primitive() };
@@ -308,9 +299,7 @@ void real_matrix() {
                     input[usize(j)]   = T(static_cast<int>((j * 31) % 17) - 8) / T(8);
                     full[usize(j)].re = input[usize(j)];
                 }
-                ASSERT_TRUE(
-                    plan.forward(input.as_slice(), half.as_mut_slice().as_mut_ref(), scratch)
-                        .is_ok());
+                ASSERT_TRUE(plan.forward(input.as_slice(), half.deref_mut(), scratch).is_ok());
                 auto expected = dft(full.as_slice(), false, scale(n, mode, false));
                 verify<T>(half.as_slice(),
                           expected.as_slice(),
@@ -320,9 +309,7 @@ void real_matrix() {
                           accuracy);
                 EXPECT_EQ(half[usize()].im, T {});
                 if (! (n & 1)) EXPECT_EQ(half[usize(n / 2)].im, T {});
-                ASSERT_TRUE(
-                    plan.inverse(half.as_slice(), output.as_mut_slice().as_mut_ref(), scratch)
-                        .is_ok());
+                ASSERT_TRUE(plan.inverse(half.as_slice(), output.deref_mut(), scratch).is_ok());
                 for (size_t j = 0; j < n; ++j)
                     EXPECT_LE((output[usize(j)] -
                                input[usize(j)] * T(mode == Normalization::None ? n : 1))
@@ -338,9 +325,7 @@ void real_matrix() {
                     full[usize(k)] = { v.re, k <= n / 2 ? v.im : -v.im };
                 }
                 expected = dft(full.as_slice(), true, scale(n, mode, true));
-                ASSERT_TRUE(
-                    plan.inverse(half.as_slice(), output.as_mut_slice().as_mut_ref(), scratch)
-                        .is_ok());
+                ASSERT_TRUE(plan.inverse(half.as_slice(), output.deref_mut(), scratch).is_ok());
                 auto complex_output = filled<Complex<T>>(n);
                 for (usize i; i < output.len(); ++i) complex_output[i].re = output[i];
                 verify<T>(complex_output.as_slice(),
@@ -370,8 +355,8 @@ TEST(RealFft, ConjugateSymmetry) {
             scalar[usize(i)]   = f64(i % 7) / f64(7);
             input[usize(i)].re = scalar[usize(i)];
         }
-        plan.forward(input.as_slice(), output.as_mut_slice().as_mut_ref(), scratch).unwrap();
-        real.forward(scalar.as_slice(), half.as_mut_slice().as_mut_ref(), scratch).unwrap();
+        plan.forward(input.as_slice(), output.deref_mut(), scratch).unwrap();
+        real.forward(scalar.as_slice(), half.deref_mut(), scratch).unwrap();
         for (size_t k = 1; k < n; ++k) {
             EXPECT_LE((output[usize(k)].re - output[usize(n - k)].re).abs(), f64(1e-12));
             EXPECT_LE((output[usize(k)].im + output[usize(n - k)].im).abs(), f64(1e-12));
@@ -393,7 +378,7 @@ TEST(Fft, InputScales) {
             input[usize(i)] = { amplitude * f32(static_cast<int>(i % 11) - 5),
                                 amplitude * f32(static_cast<int>(i % 7) - 3) };
         auto expected = dft(input.as_slice(), false, 1);
-        plan.forward(input.as_slice(), output.as_mut_slice().as_mut_ref(), scratch).unwrap();
+        plan.forward(input.as_slice(), output.deref_mut(), scratch).unwrap();
         verify<f32>(output.as_slice(),
                     expected.as_slice(),
                     input.as_slice(),

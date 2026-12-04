@@ -19,12 +19,10 @@ TEST(FftMemory, InvalidArgumentsPreserveOutput) {
     for (auto& v : values) v = { f32(123), f32(456) };
     EXPECT_EQ(plan.forward_in_place(values.as_mut_slice(), tiny).unwrap_err(),
               Error::WorkspaceTooSmall);
-    auto short_input =
-        rstd::slice<Complex<f32>>::from_raw_parts(values.as_mut_slice().as_raw_ptr(), usize(7));
+    auto short_input = values.as_slice().subslice(usize(), usize(7));
     EXPECT_EQ(plan.forward(short_input, values.as_mut_slice(), scratch).unwrap_err(),
               Error::LengthMismatch);
-    auto short_output =
-        rstd::mut_ref<Complex<f32>[]>::from_raw_parts(values.as_mut_slice().as_raw_ptr(), usize(7));
+    auto short_output = values.as_mut_slice().subslice(usize(), usize(7));
     EXPECT_EQ(plan.inverse(values.as_slice(), short_output, scratch).unwrap_err(),
               Error::LengthMismatch);
     for (auto v : values) {
@@ -46,8 +44,7 @@ TEST(RealFft, InvalidSpectrumPreservesOutput) {
                 Error::InvalidSpectrum);
             spectrum[index].im = f64();
         }
-    auto short_input =
-        rstd::slice<Complex<f64>>::from_raw_parts(spectrum.as_mut_slice().as_raw_ptr(), usize(4));
+    auto short_input = spectrum.as_slice().subslice(usize(), usize(4));
     EXPECT_EQ(plan.inverse(short_input, output.as_mut_slice(), scratch).unwrap_err(),
               Error::LengthMismatch);
     auto tiny = Workspace<f64>::make(usize()).unwrap();
@@ -65,19 +62,15 @@ void aliases() {
         array<Complex<T>, 80> storage {};
         array<Complex<T>, 33> original {}, expected {};
         for (size_t i = 0; i < n; ++i) original[usize(i)] = { T(i) / T(3), T(-2) * T(i) };
-        auto input =
-            rstd::slice<Complex<T>>::from_raw_parts(original.as_mut_slice().as_raw_ptr(), usize(n));
-        auto reference = rstd::mut_ref<Complex<T>[]>::from_raw_parts(
-            expected.as_mut_slice().as_raw_ptr(), usize(n));
+        auto input     = original.as_slice().subslice(usize(), usize(n));
+        auto reference = expected.as_mut_slice().subslice(usize(), usize(n));
         plan.forward(input, reference, scratch).unwrap();
         for (size_t output_offset :
              array<decltype(size_t(1)), 4> { size_t(1), size_t(2), size_t(3), size_t(40) }) {
             for (auto& v : storage) v = { T(999), T(-999) };
             for (size_t i = 0; i < n; ++i) storage[usize(i + 2)] = original[usize(i)];
-            auto source = rstd::slice<Complex<T>>::from_raw_parts(
-                storage.as_mut_slice().as_raw_ptr() + 2, usize(n));
-            auto output = rstd::mut_ref<Complex<T>[]>::from_raw_parts(
-                storage.as_mut_slice().as_raw_ptr() + output_offset, usize(n));
+            auto source = storage.as_slice().subslice(usize(2), usize(n));
+            auto output = storage.as_mut_slice().subslice(usize(output_offset), usize(n));
             array<Complex<T>, 80> before = storage;
             ASSERT_TRUE(plan.forward(source, output, scratch).is_ok());
             for (size_t i = 0; i < 80; ++i) {
@@ -98,15 +91,16 @@ struct FailState {
     unsigned calls {}, fail_at {};
 };
 struct FailingAllocator {
-    FailState*      state;
-    ::alloc::Global upstream;
-    auto            allocate(rstd::alloc::Layout layout) const
+    mut_ref<FailState> state;
+    ::alloc::Global    upstream;
+    auto               allocate(rstd::alloc::Layout layout) const
         -> Result<rstd::alloc::Allocation, rstd::alloc::AllocError> {
-        if (++state->calls == state->fail_at) return Err(rstd::alloc::AllocError {});
+        auto call_state = state;
+        if (++call_state->calls == call_state->fail_at) return Err(rstd::alloc::AllocError {});
         return rstd::as<rstd::alloc::Allocator>(upstream).allocate(layout);
     }
     void deallocate(void* pointer, rstd::alloc::Layout layout) const noexcept {
-        rstd::as<rstd::alloc::Allocator>(upstream).deallocate(pointer, layout);
+        [[unsafe]] { rstd::as<rstd::alloc::Allocator>(upstream).deallocate(pointer, layout); }
     }
 };
 namespace rstd
@@ -127,13 +121,15 @@ TEST(FftMemory, AllocationFailureReleasesPartialPlan) {
     for (unsigned failure : array<decltype(1U), 2> { 1U, 2U }) {
         FailState                      state { 0, failure };
         rstd::alloc::AllocationTracker tracker;
-        auto plan = FftPlan<f64, A>::make_in(usize(17), A(FailingAllocator { &state }, tracker));
+        auto                           plan = FftPlan<f64, A>::make_in(
+            usize(17), A(FailingAllocator { mut_ref<FailState>::from_ref(state) }, tracker));
         EXPECT_EQ(plan.unwrap_err(), Error::AllocationFailed);
         EXPECT_EQ(tracker.snapshot().live_bytes, u64());
     }
     FailState                      state { 0, 1 };
     rstd::alloc::AllocationTracker tracker;
-    EXPECT_EQ((Workspace<f32, A>::make_in(usize(64), A(FailingAllocator { &state }, tracker))
+    EXPECT_EQ((Workspace<f32, A>::make_in(
+                   usize(64), A(FailingAllocator { mut_ref<FailState>::from_ref(state) }, tracker))
                    .unwrap_err()),
               Error::AllocationFailed);
     EXPECT_EQ(tracker.snapshot().live_bytes, u64());
@@ -195,15 +191,19 @@ void capacity_limits() {
     FailState state { 0, 1 };
     using Plan = FftPlan<T, FailingAllocator>;
     auto limit = usize::MAX.to_primitive() / (16 * sizeof(T) + 2 * sizeof(usize));
-    EXPECT_EQ(Plan::make_in(usize(limit + 1), FailingAllocator { &state }).unwrap_err(),
-              Error::CapacityOverflow);
+    EXPECT_EQ(
+        Plan::make_in(usize(limit + 1), FailingAllocator { mut_ref<FailState>::from_ref(state) })
+            .unwrap_err(),
+        Error::CapacityOverflow);
     // N fits the conservative bound, but its Bluestein M does not.
-    EXPECT_EQ(Plan::make_in(usize(limit), FailingAllocator { &state }).unwrap_err(),
+    EXPECT_EQ(Plan::make_in(usize(limit), FailingAllocator { mut_ref<FailState>::from_ref(state) })
+                  .unwrap_err(),
               Error::CapacityOverflow);
     EXPECT_EQ(state.calls, 0U);
     size_t power = 1;
     while (power <= limit / 2) power *= 2;
-    EXPECT_EQ(Plan::make_in(usize(power), FailingAllocator { &state }).unwrap_err(),
+    EXPECT_EQ(Plan::make_in(usize(power), FailingAllocator { mut_ref<FailState>::from_ref(state) })
+                  .unwrap_err(),
               Error::AllocationFailed);
     EXPECT_EQ(state.calls, 1U);
 }
@@ -218,8 +218,13 @@ void unaligned_objects() {
         T                     padding;
         array<Complex<T>, 17> values {};
     } input {}, output {};
-    EXPECT_NE(reinterpret_cast<size_t>(input.values.data()) % 16, size_t(0));
-    EXPECT_NE(reinterpret_cast<size_t>(output.values.data()) % 16, size_t(0));
+    size_t input_offset, output_offset;
+    [[unsafe]] {
+        input_offset  = reinterpret_cast<size_t>(input.values.data()) % 16;
+        output_offset = reinterpret_cast<size_t>(output.values.data()) % 16;
+    }
+    EXPECT_NE(input_offset, size_t(0));
+    EXPECT_NE(output_offset, size_t(0));
     auto plan      = FftPlan<T>::make(usize(17), Normalization::Backward, Backend::Simd).unwrap();
     auto workspace = Workspace<T>::make(plan.workspace_len()).unwrap();
     input.values[usize()].re = T(1);

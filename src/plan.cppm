@@ -39,38 +39,52 @@ class FftPlan {
     friend class RealFftPlan;
 
     template<bool Vector, bool Inverse = false>
-    void radix(T* re, T* im) const {
-        const auto* permutation = permutation_.as_slice().as_raw_ptr();
+    void radix(mut_ref<T[]> re, mut_ref<T[]> im) const {
+        const auto permutation = permutation_.as_slice();
         for (size_t i = 0; i < m_; ++i) {
-            auto j = permutation[i].to_primitive();
+            auto j = permutation[usize(i)].to_primitive();
             if (i < j) {
-                T r = re[i], v = im[i];
-                re[i] = re[j];
-                im[i] = im[j];
-                re[j] = r;
-                im[j] = v;
+                T r = re[usize(i)], v = im[usize(i)];
+                re[usize(i)] = re[usize(j)];
+                im[usize(i)] = im[usize(j)];
+                re[usize(j)] = r;
+                im[usize(j)] = v;
             }
         }
-        const auto* data = coefficients_.as_slice().as_raw_ptr();
+        const auto data = coefficients_.as_slice();
         for (size_t s = 0; s < stage_count_; ++s) {
             const auto& stage = stages_[usize(s)];
             for (size_t base = 0; base < m_; base += 2 * stage.half)
-                butterfly<T, Vector, Inverse>(re + base,
-                                              im + base,
-                                              data + stage.offset,
-                                              data + twiddles_ + stage.offset,
-                                              stage.half);
+                butterfly<T, Vector, Inverse>(
+                    re.subslice(usize(base), usize(2 * stage.half)),
+                    im.subslice(usize(base), usize(2 * stage.half)),
+                    data.subslice(usize(stage.offset), usize(stage.half)),
+                    data.subslice(usize(twiddles_ + stage.offset), usize(stage.half)),
+                    stage.half);
         }
     }
     template<bool Vector>
-    void transform(T* re, T* im) const {
-        const auto* data = coefficients_.as_slice().as_raw_ptr();
-        if (m_ != n_) multiply<T, Vector>(re, im, data + chirp_, data + chirp_ + n_, n_);
+    void transform(mut_ref<T[]> re, mut_ref<T[]> im) const {
+        const auto data = coefficients_.as_slice();
+        if (m_ != n_)
+            multiply<T, Vector>(re,
+                                im,
+                                data.subslice(usize(chirp_), usize(n_)),
+                                data.subslice(usize(chirp_ + n_), usize(n_)),
+                                n_);
         radix<Vector>(re, im);
         if (m_ != n_) {
-            multiply<T, Vector>(re, im, data + spectrum_, data + spectrum_ + m_, m_);
+            multiply<T, Vector>(re,
+                                im,
+                                data.subslice(usize(spectrum_), usize(m_)),
+                                data.subslice(usize(spectrum_ + m_), usize(m_)),
+                                m_);
             radix<Vector, true>(re, im);
-            multiply<T, Vector>(re, im, data + chirp_, data + chirp_ + n_, n_);
+            multiply<T, Vector>(re,
+                                im,
+                                data.subslice(usize(chirp_), usize(n_)),
+                                data.subslice(usize(chirp_ + n_), usize(n_)),
+                                n_);
         }
     }
     template<typename Read, typename Write, typename W>
@@ -78,16 +92,17 @@ class FftPlan {
         -> Result<empty, Error> {
 #pragma clang fp contract(off)
         if (workspace.len() < workspace_len()) return Err(Error::WorkspaceTooSmall);
-        auto* re = workspace.values_.as_mut_slice().as_raw_ptr();
-        auto* im = re + m_;
+        auto values = workspace.values_.deref_mut();
+        auto re     = values.subslice(usize(), usize(m_));
+        auto im     = values.subslice(usize(m_), usize(m_));
         for (size_t i = 0; i < n_; ++i) {
-            auto v = read(i);
-            re[i]  = v.re;
-            im[i]  = inverse ? -v.im : v.im;
+            auto v       = read(i);
+            re[usize(i)] = v.re;
+            im[usize(i)] = inverse ? -v.im : v.im;
         }
         for (size_t i = n_; i < m_; ++i) {
-            re[i] = T {};
-            im[i] = T {};
+            re[usize(i)] = T {};
+            im[usize(i)] = T {};
         }
         if (backend_ == Backend::Simd)
             transform<true>(re, im);
@@ -96,7 +111,9 @@ class FftPlan {
         T scale = inverse ? inverse_scale_ : forward_scale_;
         if (m_ != n_) scale = scale / T(m_);
         for (size_t i = 0; i < n_; ++i)
-            write(i, Complex<T> { re[i] * scale, (inverse ? -im[i] : im[i]) * scale });
+            write(i,
+                  Complex<T> { re[usize(i)] * scale,
+                               (inverse ? -im[usize(i)] : im[usize(i)]) * scale });
         return Ok(empty {});
     }
     template<typename W>
@@ -164,14 +181,14 @@ public:
         if (backend == Backend::Auto) backend = m >= 16 ? Backend::Simd : Backend::Scalar;
         FftPlan plan(
             n, m, backend, fs, is, rstd::move(data).unwrap(), rstd::move(permutation).unwrap());
-        auto*  table  = plan.coefficients_.as_mut_slice().as_raw_ptr();
+        auto   table  = plan.coefficients_.deref_mut();
         size_t offset = 0;
         for (size_t half = 1; half < m; half *= 2) {
             plan.stages_[usize(plan.stage_count_++)] = Stage { half, offset };
             for (size_t j = 0; j < half; ++j) {
-                f64 angle                          = -f64::consts::TAU * f64(j) / f64(2 * half);
-                table[offset + j]                  = rstd::as_cast<T>(angle.cos());
-                table[plan.twiddles_ + offset + j] = rstd::as_cast<T>(angle.sin());
+                f64 angle                = -f64::consts::TAU * f64(j) / f64(2 * half);
+                table[usize(offset + j)] = rstd::as_cast<T>(angle.cos());
+                table[usize(plan.twiddles_ + offset + j)] = rstd::as_cast<T>(angle.sin());
             }
             offset += half;
         }
@@ -191,20 +208,21 @@ public:
             for (size_t j = 0; j < n; ++j) {
                 f64 angle = -f64::consts::PI * f64(phase) / f64(n);
                 T   cr = rstd::as_cast<T>(angle.cos()), ci = rstd::as_cast<T>(angle.sin());
-                table[plan.chirp_ + j]        = cr;
-                table[plan.chirp_ + n + j]    = ci;
-                table[plan.spectrum_ + j]     = cr;
-                table[plan.spectrum_ + m + j] = -ci;
+                table[usize(plan.chirp_ + j)]        = cr;
+                table[usize(plan.chirp_ + n + j)]    = ci;
+                table[usize(plan.spectrum_ + j)]     = cr;
+                table[usize(plan.spectrum_ + m + j)] = -ci;
                 if (j) {
-                    table[plan.spectrum_ + m - j]     = cr;
-                    table[plan.spectrum_ + 2 * m - j] = -ci;
+                    table[usize(plan.spectrum_ + m - j)]     = cr;
+                    table[usize(plan.spectrum_ + 2 * m - j)] = -ci;
                 }
                 size_t delta = 2 * j + 1;
                 phase        = phase >= modulus - delta ? phase - (modulus - delta) : phase + delta;
             }
             // The kernel spectrum occupies a disjoint section of the coefficient
             // allocation.
-            plan.radix<false>(table + plan.spectrum_, table + plan.spectrum_ + m);
+            plan.radix<false>(table.subslice(usize(plan.spectrum_), usize(m)),
+                              table.subslice(usize(plan.spectrum_ + m), usize(m)));
         }
         return Ok(rstd::move(plan));
     }
@@ -223,16 +241,12 @@ public:
     template<typename W>
     auto forward_in_place(rstd::mut_ref<Complex<T>[]> values, Workspace<T, W>& workspace) const
         -> Result<empty, Error> {
-        return forward(rstd::slice<Complex<T>>::from_raw_parts(values.as_raw_ptr(), values.len()),
-                       values,
-                       workspace);
+        return forward(values.as_ref(), values, workspace);
     }
     template<typename W>
     auto inverse_in_place(rstd::mut_ref<Complex<T>[]> values, Workspace<T, W>& workspace) const
         -> Result<empty, Error> {
-        return inverse(rstd::slice<Complex<T>>::from_raw_parts(values.as_raw_ptr(), values.len()),
-                       values,
-                       workspace);
+        return inverse(values.as_ref(), values, workspace);
     }
 };
 } // namespace liffto
