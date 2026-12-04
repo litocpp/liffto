@@ -38,6 +38,46 @@ TEST(Dct, Inverse8x8) {
         }
     }
 }
+
+template<unsigned Size>
+void verify_reduced_inverse(const array<f64, 64>& coefficients, const array<f64, 64>& full) {
+    constexpr unsigned      group = 8 / Size;
+    array<f64, Size * Size> reduced;
+    inverse_dct_8x8_reduced<Size>(coefficients, reduced);
+    for (unsigned y = 0; y < Size; ++y) {
+        for (unsigned x = 0; x < Size; ++x) {
+            f64 sum {};
+            for (unsigned v = 0; v < group; ++v) {
+                for (unsigned u = 0; u < group; ++u) {
+                    sum += full[usize((y * group + v) * 8 + x * group + u)];
+                }
+            }
+            const auto average = sum / f64(group * group);
+            EXPECT_LE((reduced[usize(y * Size + x)] - average).abs(), f64(1e-12));
+        }
+    }
+}
+
+TEST(Dct, ReducedInverseAveragesSpatialGroups) {
+    array<f64, 64> coefficients {};
+    array<f64, 64> full;
+    auto           compare = [&] {
+        inverse_dct_8x8(coefficients, full);
+        verify_reduced_inverse<4>(coefficients, full);
+        verify_reduced_inverse<2>(coefficients, full);
+        verify_reduced_inverse<1>(coefficients, full);
+    };
+    for (usize k {}; k < usize(64); ++k) {
+        coefficients[k] = f64(1000);
+        compare();
+        coefficients[k] = f64(0);
+    }
+    for (unsigned k = 0; k < 64; ++k) {
+        coefficients[usize(k)] = f64(static_cast<int>((k * 37) % 101) - 50);
+    }
+    compare();
+}
+
 struct Reference {
     long double re {}, im {};
 };
