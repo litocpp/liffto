@@ -1,3 +1,13 @@
+<release version="0.1.2" date="2026-12-11">
+  <description>
+    <ul>
+      <li>Add inverse_dct_8x8 for full-resolution reconstruction.</li>
+      <li>Add inverse_dct_8x8_reduced for reduced-resolution reconstruction.</li>
+      <li>Use checked arrays in DCT kernels.</li>
+      <li>Use checked arrays in FFT kernels.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.1" date="2026-11-17">
   <description>
     <ul>
