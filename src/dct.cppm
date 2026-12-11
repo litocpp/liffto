@@ -63,7 +63,9 @@ static_assert([] {
 }());
 
 template<unsigned Rows>
-void inverse_mirrored_rows(const array<f64, 64>& coefficients, array<f64, 64>& samples) noexcept {
+[[gnu::always_inline]]
+inline void inverse_mirrored_rows(const array<f64, 64>& coefficients,
+                                  array<f64, 64>&       samples) noexcept {
     array<array<double, 8>, Rows> horizontal;
     for (unsigned y = 0; y < Rows; ++y) {
         array<double, 4> low {}, high {};
@@ -99,7 +101,8 @@ void inverse_mirrored_rows(const array<f64, 64>& coefficients, array<f64, 64>& s
 }
 
 template<unsigned Rows>
-auto high_frequency_rows_zero(const array<f64, 64>& block) noexcept -> bool {
+[[gnu::always_inline]]
+inline auto high_frequency_rows_zero(const array<f64, 64>& block) noexcept -> bool {
     const auto data    = block.as_slice();
     using FrequencyRow = rstd::simd::Simd<f64, 8>;
     constexpr usize lanes(8);
@@ -108,6 +111,25 @@ auto high_frequency_rows_zero(const array<f64, 64>& block) noexcept -> bool {
         if (! (FrequencyRow::from_slice(data.subslice(first, lanes)) == zero)) return false;
     return true;
 }
+
+[[gnu::always_inline]]
+inline void inverse_mirrored(const array<f64, 64>& coefficients, array<f64, 64>& samples) noexcept {
+    if (high_frequency_rows_zero<4>(coefficients)) {
+        if (high_frequency_rows_zero<2>(coefficients))
+            inverse_mirrored_rows<2>(coefficients, samples);
+        else
+            inverse_mirrored_rows<4>(coefficients, samples);
+    } else {
+        inverse_mirrored_rows<8>(coefficients, samples);
+    }
+}
+
+#if defined(__clang__) && defined(__linux__) && defined(__x86_64__)
+[[gnu::target("avx2,no-fma")]]
+void inverse_mirrored_avx2(const array<f64, 64>& coefficients, array<f64, 64>& samples) noexcept {
+    inverse_mirrored(coefficients, samples);
+}
+#endif
 } // namespace
 
 template<unsigned Size>
@@ -142,14 +164,13 @@ export void inverse_dct_8x8(const array<f64, 64>& coefficients, array<f64, 64>& 
         inverse_dc_only(coefficients, samples)) [[unlikely]]
         return;
     if constexpr (reuse_mirrored_products) {
-        if (high_frequency_rows_zero<4>(coefficients)) {
-            if (high_frequency_rows_zero<2>(coefficients))
-                inverse_mirrored_rows<2>(coefficients, samples);
-            else
-                inverse_mirrored_rows<4>(coefficients, samples);
-        } else {
-            inverse_mirrored_rows<8>(coefficients, samples);
+#if defined(__clang__) && defined(__linux__) && defined(__x86_64__)
+        if (__builtin_cpu_supports("avx2")) {
+            inverse_mirrored_avx2(coefficients, samples);
+            return;
         }
+#endif
+        inverse_mirrored(coefficients, samples);
         return;
     }
     array<array<double, 8>, 8> horizontal;
