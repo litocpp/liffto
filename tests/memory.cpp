@@ -167,21 +167,26 @@ TEST(FftMemory, NoExecuteAllocationsAndMoveOwnership) {
     EXPECT_EQ(tracker.snapshot().allocations, tracker.snapshot().deallocations);
 }
 TEST(FftMemory, SharedPlanIndependentWorkspaces) {
-    const auto plan = FftPlan<f64>::make(usize(33)).unwrap();
-    auto       run  = [&plan]() {
-        auto                    scratch = Workspace<f64>::make(plan.workspace_len()).unwrap();
+    using SharedPlan = ::alloc::sync::Arc<FftPlan<f64>>;
+    const auto plan  = SharedPlan::make(FftPlan<f64>::make(usize(33)).unwrap());
+    auto       run   = [](const SharedPlan& plan) {
+        auto                    scratch = Workspace<f64>::make(plan->workspace_len()).unwrap();
         array<Complex<f64>, 33> values {};
         for (int i = 0; i < 20; ++i) {
             for (auto& v : values) v = {};
             values[usize()].re = f64(1);
-            if (plan.forward_in_place(values.as_mut_slice(), scratch).is_err()) return false;
+            if (plan->forward_in_place(values.as_mut_slice(), scratch).is_err()) return false;
             for (auto v : values)
                 if ((v.re - f64(1)).abs() > f64(1e-12) || v.im.abs() > f64(1e-12)) return false;
         }
         return true;
     };
-    auto first  = rstd::thread::spawn(run).unwrap();
-    auto second = rstd::thread::spawn(run).unwrap();
+    auto first  = rstd::thread::spawn([plan = plan.clone(), run] {
+                     return run(plan);
+                  }).unwrap();
+    auto second = rstd::thread::spawn([plan = plan.clone(), run] {
+                      return run(plan);
+                  }).unwrap();
     EXPECT_TRUE(rstd::move(first).join().unwrap());
     EXPECT_TRUE(rstd::move(second).join().unwrap());
 }

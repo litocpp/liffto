@@ -26,6 +26,17 @@ constexpr array<array<double, 8>, 8> basis = {
     array<double, 8> { a, -d, f, g, -a, b, -c, e },
     array<double, 8> { a, -b, c, -d, a, -e, f, -g },
 };
+
+[[gnu::noinline]]
+auto inverse_dc_only(const array<f64, 64>& coefficients, array<f64, 64>& samples) noexcept -> bool {
+    for (usize k(1); k < usize(64); ++k)
+        if (coefficients[k] != f64(0)) return false;
+    // Keep the two products so rounding matches the separable transform.
+    const auto horizontal = 0.0 + a * coefficients[usize()].to_primitive();
+    const auto sample     = f64(0.0 + a * horizontal);
+    for (auto& value : samples) value = sample;
+    return true;
+}
 } // namespace
 
 template<unsigned Size>
@@ -56,6 +67,9 @@ constexpr auto reduced_basis() noexcept -> ReducedBasis<Size> {
 
 // Both blocks are row-major, with the DC coefficient at index zero.
 export void inverse_dct_8x8(const array<f64, 64>& coefficients, array<f64, 64>& samples) noexcept {
+    if (coefficients[usize(1)] == f64(0) && coefficients[usize(8)] == f64(0) &&
+        inverse_dc_only(coefficients, samples)) [[unlikely]]
+        return;
     array<array<double, 8>, 8> horizontal;
     for (unsigned y = 0; y < 8; ++y) {
         for (unsigned x = 0; x < 8; ++x) {
