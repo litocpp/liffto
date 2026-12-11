@@ -71,6 +71,30 @@ TEST(Dct, SparseInverse8x8InPlace) {
     }
 }
 
+TEST(Dct, SparseInverse8x8RowsMatchArray) {
+    for (unsigned frequency_rows : { 0u, 1u, 2u, 4u, 8u }) {
+        array<f64, 64> coefficients {};
+        array<f64, 64> samples;
+        for (unsigned k = 0; k < 8 * frequency_rows; ++k)
+            coefficients[usize(k)] = f64((static_cast<int>(k * 37 % 101) - 50) * 0.5);
+        inverse_dct_8x8(coefficients, samples);
+        unsigned   seen    = 0;
+        const auto emitted = inverse_dct_8x8_sparse_rows(
+            coefficients, [&](unsigned y, const array<double, 8>& values) {
+                ASSERT_LT(y, 8u);
+                EXPECT_EQ(seen & (1u << y), 0u);
+                seen |= 1u << y;
+                for (unsigned x = 0; x < 8; ++x) {
+                    const auto reference = samples[usize(y * 8 + x)].to_primitive();
+                    EXPECT_EQ(__builtin_bit_cast(rstd::uint64_t, values[usize(x)]),
+                              __builtin_bit_cast(rstd::uint64_t, reference));
+                }
+            });
+        EXPECT_EQ(seen, emitted ? 0xffu : 0u);
+        if (frequency_rows > 4) EXPECT_FALSE(emitted);
+    }
+}
+
 template<unsigned Size>
 void verify_reduced_inverse(const array<f64, 64>& coefficients, const array<f64, 64>& full) {
     constexpr unsigned      group = 8 / Size;

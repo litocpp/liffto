@@ -5,8 +5,6 @@ using namespace rstd::prelude;
 
 namespace liffto
 {
-namespace
-{
 constexpr double a = 0.35355339059327376220;
 constexpr double b = 0.49039264020161522456;
 constexpr double c = 0.46193976625564337806;
@@ -66,10 +64,10 @@ static_assert([] {
     return true;
 }());
 
-template<unsigned Rows>
+template<unsigned Rows, typename Output>
 [[gnu::always_inline]]
 inline void inverse_mirrored_rows(const array<f64, 64>& coefficients,
-                                  array<f64, 64>&       samples) noexcept {
+                                  const Output&         output) noexcept {
     array<array<double, 8>, Rows> horizontal;
     for (unsigned y = 0; y < Rows; ++y) {
         array<double, 4> low {}, high {};
@@ -97,10 +95,8 @@ inline void inverse_mirrored_rows(const array<f64, 64>& coefficients,
                 high[usize(x)] += k % 2 == 0 ? term : -term;
             }
         }
-        for (unsigned x = 0; x < 8; ++x) {
-            samples[usize(y * 8 + x)]       = f64(low[usize(x)]);
-            samples[usize((7 - y) * 8 + x)] = f64(high[usize(x)]);
-        }
+        output(y, low);
+        output(7 - y, high);
     }
 }
 
@@ -116,25 +112,33 @@ inline auto high_frequency_rows_zero(const array<f64, 64>& block) noexcept -> bo
     return true;
 }
 
+template<typename Output>
 [[gnu::always_inline]]
-inline void inverse_mirrored(const array<f64, 64>& coefficients, array<f64, 64>& samples) noexcept {
+inline void inverse_mirrored(const array<f64, 64>& coefficients, const Output& output) noexcept {
     if (high_frequency_rows_zero<4>(coefficients)) {
         if (high_frequency_rows_zero<2>(coefficients))
-            inverse_mirrored_rows<2>(coefficients, samples);
+            inverse_mirrored_rows<2>(coefficients, output);
         else
-            inverse_mirrored_rows<4>(coefficients, samples);
+            inverse_mirrored_rows<4>(coefficients, output);
     } else {
-        inverse_mirrored_rows<8>(coefficients, samples);
+        inverse_mirrored_rows<8>(coefficients, output);
     }
 }
+
+struct ArrayOutput {
+    array<f64, 64>& samples;
+
+    void operator()(unsigned y, const array<double, 8>& row) const noexcept {
+        for (unsigned x = 0; x < 8; ++x) samples[usize(y * 8 + x)] = f64(row[usize(x)]);
+    }
+};
 
 #if defined(__clang__) && defined(__linux__) && defined(__x86_64__)
 [[gnu::target("avx2,no-fma")]]
 void inverse_mirrored_avx2(const array<f64, 64>& coefficients, array<f64, 64>& samples) noexcept {
-    inverse_mirrored(coefficients, samples);
+    inverse_mirrored(coefficients, ArrayOutput { samples });
 }
 #endif
-} // namespace
 
 template<unsigned Size>
 struct ReducedBasis {
@@ -179,7 +183,7 @@ export void inverse_dct_8x8(const array<f64, 64>& coefficients, array<f64, 64>& 
             return;
         }
 #endif
-        inverse_mirrored(coefficients, samples);
+        inverse_mirrored(coefficients, ArrayOutput { samples });
         return;
     }
     array<array<double, 8>, 8> horizontal;
@@ -201,6 +205,23 @@ export void inverse_dct_8x8(const array<f64, 64>& coefficients, array<f64, 64>& 
         }
         for (unsigned x = 0; x < 8; ++x) samples[usize(y * 8 + x)] = f64(row[usize(x)]);
     }
+}
+
+// Emits rows in mirror pairs, starting with rows 0 and 7, for at most four frequency rows.
+// Returns false without emitting rows if the sparse path cannot be used.
+export template<typename Output>
+[[gnu::always_inline]]
+inline auto inverse_dct_8x8_sparse_rows(const array<f64, 64>& coefficients,
+                                        const Output&         output) noexcept -> bool {
+    if constexpr (reuse_mirrored_products) {
+        if (! high_frequency_rows_zero<4>(coefficients)) return false;
+        if (high_frequency_rows_zero<2>(coefficients))
+            inverse_mirrored_rows<2>(coefficients, output);
+        else
+            inverse_mirrored_rows<4>(coefficients, output);
+        return true;
+    }
+    return false;
 }
 
 // Equivalent to averaging each (8/Size) by (8/Size) group of the full inverse.
