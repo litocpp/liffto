@@ -39,6 +39,24 @@ TEST(Dct, Inverse8x8) {
     }
 }
 
+TEST(Dct, Inverse8x8DcMatchesArray) {
+    static_assert(requires { &inverse_dct_8x8; });
+    constexpr double inputs[] { 0.0, -0.0, 4.0, -4.0, 1000.0, -1020.0, 0x1p-1022, 0x1.fffe0002p46 };
+    for (auto dc : inputs) {
+        array<f64, 64> coefficients {};
+        array<f64, 64> samples {};
+        coefficients[usize()] = f64(dc);
+        inverse_dct_8x8(coefficients, samples);
+        inverse_dct_8x8(coefficients, coefficients);
+        const auto expected = inverse_dct_8x8_dc(f64(dc));
+        const auto bits     = __builtin_bit_cast(rstd::uint64_t, expected.to_primitive());
+        for (usize index {}; index < usize(64); ++index) {
+            EXPECT_EQ(__builtin_bit_cast(rstd::uint64_t, samples[index].to_primitive()), bits);
+            EXPECT_EQ(__builtin_bit_cast(rstd::uint64_t, coefficients[index].to_primitive()), bits);
+        }
+    }
+}
+
 TEST(Dct, SparseInverse8x8InPlace) {
     for (auto row : { usize(1), usize(3) }) {
         array<f64, 64> coefficients {};

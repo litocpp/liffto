@@ -34,13 +34,17 @@ constexpr auto transposed_basis = [] {
     return transposed;
 }();
 
+constexpr auto inverse_dc_sample(f64 dc) noexcept -> f64 {
+    // Keep both products so rounding matches the separable transform.
+    const auto horizontal = 0.0 + a * dc.to_primitive();
+    return f64(0.0 + a * horizontal);
+}
+
 [[gnu::noinline]]
 auto inverse_dc_only(const array<f64, 64>& coefficients, array<f64, 64>& samples) noexcept -> bool {
     for (usize k(1); k < usize(64); ++k)
         if (coefficients[k] != f64(0)) return false;
-    // Keep the two products so rounding matches the separable transform.
-    const auto horizontal = 0.0 + a * coefficients[usize()].to_primitive();
-    const auto sample     = f64(0.0 + a * horizontal);
+    const auto sample = inverse_dc_sample(coefficients[usize()]);
     for (auto& value : samples) value = sample;
     return true;
 }
@@ -156,6 +160,11 @@ constexpr auto reduced_basis() noexcept -> ReducedBasis<Size> {
         ++used;
     }
     return result;
+}
+
+// A block with only a DC coefficient has the same value in every sample.
+export constexpr auto inverse_dct_8x8_dc(f64 dc) noexcept -> f64 {
+    return inverse_dc_sample(dc);
 }
 
 // Both blocks are row-major, with the DC coefficient at index zero.
