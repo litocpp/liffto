@@ -114,6 +114,40 @@ void verify_reduced_inverse(const array<f64, 64>& coefficients, const array<f64,
     }
 }
 
+template<unsigned Size>
+void verify_reduced_input() {
+    array<f64, 64>      coefficients;
+    array<unsigned, 64> reads {};
+    for (usize index {}; index < usize(64); ++index) {
+        const auto value    = static_cast<int>((index.to_primitive() * 31) % 4096) - 1023;
+        coefficients[index] = f64(value * 65535.0);
+    }
+    array<f64, Size * Size> from_array;
+    array<f64, Size * Size> from_reader;
+    inverse_dct_8x8_reduced<Size>(coefficients, from_array);
+    inverse_dct_8x8_reduced_from<Size>(
+        [&](usize index) noexcept {
+            ++reads[index];
+            return coefficients[index];
+        },
+        from_reader);
+    for (usize index {}; index < usize(64); ++index) {
+        const auto row    = (index / usize(8)).to_primitive();
+        const auto column = (index % usize(8)).to_primitive();
+        const auto active = (row == 0 || row % Size != 0) && (column == 0 || column % Size != 0);
+        EXPECT_EQ(reads[index], active ? 1u : 0u);
+    }
+    for (usize index {}; index < usize(Size * Size); ++index) {
+        EXPECT_EQ(__builtin_bit_cast(rstd::uint64_t, from_array[index].to_primitive()),
+                  __builtin_bit_cast(rstd::uint64_t, from_reader[index].to_primitive()));
+    }
+}
+
+TEST(Dct, ReducedInverseReadsOnlyActiveFrequencies) {
+    verify_reduced_input<2>();
+    verify_reduced_input<4>();
+}
+
 TEST(Dct, ReducedInverseAveragesSpatialGroups) {
     array<f64, 64> coefficients {};
     array<f64, 64> full;

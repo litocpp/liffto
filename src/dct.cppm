@@ -224,6 +224,45 @@ inline auto inverse_dct_8x8_sparse_rows(const array<f64, 64>& coefficients,
     return false;
 }
 
+template<unsigned Size, typename Read>
+[[gnu::always_inline]]
+inline void inverse_reduced_active(Read read, array<f64, Size * Size>& samples) noexcept {
+    constexpr auto     reduced = reduced_basis<Size>();
+    constexpr unsigned count   = reduced.frequencies;
+    bool               has_ac  = false;
+    for (unsigned v = 0; v < count && ! has_ac; ++v) {
+        for (unsigned u = v == 0 ? 1u : 0u; u < count; ++u) {
+            if (read(v, u) != f64(0)) {
+                has_ac = true;
+                break;
+            }
+        }
+    }
+    if (! has_ac) {
+        const auto dc = read(0, 0) / f64(8);
+        for (unsigned i = 0; i < Size * Size; ++i) samples[usize(i)] = dc;
+        return;
+    }
+
+    array<array<double, Size>, count> horizontal;
+    for (unsigned v = 0; v < count; ++v) {
+        for (unsigned x = 0; x < Size; ++x) {
+            double sum = 0;
+            for (unsigned u = 0; u < count; ++u)
+                sum += reduced.weights[usize(x)][usize(u)] * read(v, u).to_primitive();
+            horizontal[usize(v)][usize(x)] = sum;
+        }
+    }
+    for (unsigned y = 0; y < Size; ++y) {
+        for (unsigned x = 0; x < Size; ++x) {
+            double sum = 0;
+            for (unsigned v = 0; v < count; ++v)
+                sum += reduced.weights[usize(y)][usize(v)] * horizontal[usize(v)][usize(x)];
+            samples[usize(y * Size + x)] = f64(sum);
+        }
+    }
+}
+
 // Equivalent to averaging each (8/Size) by (8/Size) group of the full inverse.
 // Nonzero frequency indices divisible by Size may be omitted on either axis.
 export template<unsigned Size>
@@ -233,45 +272,32 @@ void inverse_dct_8x8_reduced(const array<f64, 64>&    coefficients,
     if constexpr (Size == 1) {
         samples[usize(0)] = coefficients[usize(0)] / f64(8);
     } else {
-        constexpr auto     reduced = reduced_basis<Size>();
-        constexpr unsigned count   = reduced.frequencies;
-        bool               has_ac  = false;
-        for (unsigned v = 0; v < count && ! has_ac; ++v) {
-            const auto offset = reduced.active[usize(v)] * 8;
-            for (unsigned u = v == 0 ? 1u : 0u; u < count; ++u) {
-                if (coefficients[usize(offset + reduced.active[usize(u)])] != f64(0)) {
-                    has_ac = true;
-                    break;
-                }
-            }
-        }
-        if (! has_ac) {
-            const auto dc = coefficients[usize(0)] / f64(8);
-            for (unsigned i = 0; i < Size * Size; ++i) samples[usize(i)] = dc;
-            return;
-        }
+        constexpr auto reduced = reduced_basis<Size>();
+        inverse_reduced_active<Size>(
+            [&](unsigned v, unsigned u) noexcept {
+                return coefficients[usize(reduced.active[usize(v)] * 8 + reduced.active[usize(u)])];
+            },
+            samples);
+    }
+}
 
-        array<array<double, Size>, count> horizontal;
-        for (unsigned v = 0; v < count; ++v) {
-            const auto offset = reduced.active[usize(v)] * 8;
-            for (unsigned x = 0; x < Size; ++x) {
-                double sum = 0;
-                for (unsigned u = 0; u < count; ++u) {
-                    sum += reduced.weights[usize(x)][usize(u)] *
-                           coefficients[usize(offset + reduced.active[usize(u)])].to_primitive();
-                }
-                horizontal[usize(v)][usize(x)] = sum;
-            }
-        }
-        for (unsigned y = 0; y < Size; ++y) {
-            for (unsigned x = 0; x < Size; ++x) {
-                double sum = 0;
-                for (unsigned v = 0; v < count; ++v) {
-                    sum += reduced.weights[usize(y)][usize(v)] * horizontal[usize(v)][usize(x)];
-                }
-                samples[usize(y * Size + x)] = f64(sum);
-            }
+// Read coefficients at the active natural-order indices of the reduced transform.
+export template<unsigned Size, typename Read>
+    requires(Size == 2 || Size == 4)
+void inverse_dct_8x8_reduced_from(Read read, array<f64, Size * Size>& samples) noexcept {
+    constexpr auto                  reduced = reduced_basis<Size>();
+    constexpr unsigned              count   = reduced.frequencies;
+    array<array<f64, count>, count> coefficients;
+    for (unsigned v = 0; v < count; ++v) {
+        for (unsigned u = 0; u < count; ++u) {
+            const auto natural = usize(reduced.active[usize(v)] * 8 + reduced.active[usize(u)]);
+            coefficients[usize(v)][usize(u)] = read(natural);
         }
     }
+    inverse_reduced_active<Size>(
+        [&](unsigned v, unsigned u) noexcept {
+            return coefficients[usize(v)][usize(u)];
+        },
+        samples);
 }
 } // namespace liffto
