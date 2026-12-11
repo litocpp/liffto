@@ -27,6 +27,13 @@ constexpr array<array<double, 8>, 8> basis = {
     array<double, 8> { a, -b, c, -d, a, -e, f, -g },
 };
 
+constexpr auto transposed_basis = [] {
+    array<array<double, 8>, 8> transposed;
+    for (usize y {}; y < usize(8); ++y)
+        for (usize x {}; x < usize(8); ++x) transposed[x][y] = basis[y][x];
+    return transposed;
+}();
+
 [[gnu::noinline]]
 auto inverse_dc_only(const array<f64, 64>& coefficients, array<f64, 64>& samples) noexcept -> bool {
     for (usize k(1); k < usize(64); ++k)
@@ -72,22 +79,22 @@ export void inverse_dct_8x8(const array<f64, 64>& coefficients, array<f64, 64>& 
         return;
     array<array<double, 8>, 8> horizontal;
     for (unsigned y = 0; y < 8; ++y) {
-        for (unsigned x = 0; x < 8; ++x) {
-            double sum = 0;
-            for (unsigned k = 0; k < 8; ++k) {
-                sum += basis[usize(x)][usize(k)] * coefficients[usize(y * 8 + k)].to_primitive();
-            }
-            horizontal[usize(y)][usize(x)] = sum;
+        array<double, 8> row {};
+        for (unsigned k = 0; k < 8; ++k) {
+            const auto coefficient = coefficients[usize(y * 8 + k)].to_primitive();
+            for (unsigned x = 0; x < 8; ++x)
+                row[usize(x)] += transposed_basis[usize(k)][usize(x)] * coefficient;
         }
+        horizontal[usize(y)] = row;
     }
     for (unsigned y = 0; y < 8; ++y) {
-        for (unsigned x = 0; x < 8; ++x) {
-            double sum = 0;
-            for (unsigned k = 0; k < 8; ++k) {
-                sum += basis[usize(y)][usize(k)] * horizontal[usize(k)][usize(x)];
-            }
-            samples[usize(y * 8 + x)] = f64(sum);
+        array<double, 8> row {};
+        for (unsigned k = 0; k < 8; ++k) {
+            const auto  weight = basis[usize(y)][usize(k)];
+            const auto& source = horizontal[usize(k)];
+            for (unsigned x = 0; x < 8; ++x) row[usize(x)] += weight * source[usize(x)];
         }
+        for (unsigned x = 0; x < 8; ++x) samples[usize(y * 8 + x)] = f64(row[usize(x)]);
     }
 }
 
