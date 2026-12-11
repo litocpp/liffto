@@ -39,6 +39,20 @@ TEST(Dct, Inverse8x8) {
     }
 }
 
+TEST(Dct, SparseInverse8x8InPlace) {
+    for (auto row : { usize(1), usize(3) }) {
+        array<f64, 64> coefficients {};
+        coefficients[usize(0)]                  = f64(-36);
+        coefficients[usize(3)]                  = f64(19);
+        coefficients[row * usize(8) + usize(7)] = f64(-23);
+        array<f64, 64> samples;
+        inverse_dct_8x8(coefficients, samples);
+        inverse_dct_8x8(coefficients, coefficients);
+        for (usize index {}; index < usize(64); ++index)
+            EXPECT_EQ(coefficients[index], samples[index]);
+    }
+}
+
 template<unsigned Size>
 void verify_reduced_inverse(const array<f64, 64>& coefficients, const array<f64, 64>& full) {
     constexpr unsigned      group = 8 / Size;

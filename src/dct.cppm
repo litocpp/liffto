@@ -44,6 +44,70 @@ auto inverse_dc_only(const array<f64, 64>& coefficients, array<f64, 64>& samples
     for (auto& value : samples) value = sample;
     return true;
 }
+
+// Sharing a rounded product preserves the dense evaluation order when it cannot contract into FMA.
+#if defined(__x86_64__) && ! defined(__FMA__) && ! defined(__FMA4__) && ! defined(__AVX512F__)
+constexpr bool reuse_mirrored_products = true;
+#else
+constexpr bool reuse_mirrored_products = false;
+#endif
+
+static_assert([] {
+    for (usize x {}; x < usize(4); ++x)
+        for (usize k {}; k < usize(8); ++k) {
+            const auto weight = basis[x][k];
+            if (basis[usize(7) - x][k] != (k % usize(2) == usize() ? weight : -weight))
+                return false;
+        }
+    return true;
+}());
+
+template<unsigned Rows>
+void inverse_mirrored_rows(const array<f64, 64>& coefficients, array<f64, 64>& samples) noexcept {
+    array<array<double, 8>, Rows> horizontal;
+    for (unsigned y = 0; y < Rows; ++y) {
+        array<double, 4> low {}, high {};
+        for (unsigned k = 0; k < 8; ++k) {
+            const auto coefficient = coefficients[usize(y * 8 + k)].to_primitive();
+            for (unsigned x = 0; x < 4; ++x) {
+                const auto term = transposed_basis[usize(k)][usize(x)] * coefficient;
+                low[usize(x)] += term;
+                high[usize(x)] += k % 2 == 0 ? term : -term;
+            }
+        }
+        for (unsigned x = 0; x < 4; ++x) {
+            horizontal[usize(y)][usize(x)]     = low[usize(x)];
+            horizontal[usize(y)][usize(7 - x)] = high[usize(x)];
+        }
+    }
+    for (unsigned y = 0; y < 4; ++y) {
+        array<double, 8> low {}, high {};
+        for (unsigned k = 0; k < Rows; ++k) {
+            const auto  weight = basis[usize(y)][usize(k)];
+            const auto& source = horizontal[usize(k)];
+            for (unsigned x = 0; x < 8; ++x) {
+                const auto term = weight * source[usize(x)];
+                low[usize(x)] += term;
+                high[usize(x)] += k % 2 == 0 ? term : -term;
+            }
+        }
+        for (unsigned x = 0; x < 8; ++x) {
+            samples[usize(y * 8 + x)]       = f64(low[usize(x)]);
+            samples[usize((7 - y) * 8 + x)] = f64(high[usize(x)]);
+        }
+    }
+}
+
+template<unsigned Rows>
+auto high_frequency_rows_zero(const array<f64, 64>& block) noexcept -> bool {
+    const auto data    = block.as_slice();
+    using FrequencyRow = rstd::simd::Simd<f64, 8>;
+    constexpr usize lanes(8);
+    const auto      zero = FrequencyRow::splat(f64());
+    for (usize first(Rows * 8); first < usize(64); first += lanes)
+        if (! (FrequencyRow::from_slice(data.subslice(first, lanes)) == zero)) return false;
+    return true;
+}
 } // namespace
 
 template<unsigned Size>
@@ -77,6 +141,17 @@ export void inverse_dct_8x8(const array<f64, 64>& coefficients, array<f64, 64>& 
     if (coefficients[usize(1)] == f64(0) && coefficients[usize(8)] == f64(0) &&
         inverse_dc_only(coefficients, samples)) [[unlikely]]
         return;
+    if constexpr (reuse_mirrored_products) {
+        if (high_frequency_rows_zero<4>(coefficients)) {
+            if (high_frequency_rows_zero<2>(coefficients))
+                inverse_mirrored_rows<2>(coefficients, samples);
+            else
+                inverse_mirrored_rows<4>(coefficients, samples);
+        } else {
+            inverse_mirrored_rows<8>(coefficients, samples);
+        }
+        return;
+    }
     array<array<double, 8>, 8> horizontal;
     for (unsigned y = 0; y < 8; ++y) {
         array<double, 8> row {};
