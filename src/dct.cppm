@@ -133,7 +133,8 @@ struct ArrayOutput {
     }
 };
 
-#if defined(__clang__) && defined(__linux__) && defined(__x86_64__)
+#if defined(__clang__) && defined(__linux__) && defined(__x86_64__) && ! defined(__FMA__) && \
+    ! defined(__FMA4__) && ! defined(__AVX512F__)
 [[gnu::target("avx2,no-fma")]]
 void inverse_mirrored_avx2(const array<f64, 64>& coefficients, array<f64, 64>& samples) noexcept {
     inverse_mirrored(coefficients, ArrayOutput { samples });
@@ -177,7 +178,8 @@ export void inverse_dct_8x8(const array<f64, 64>& coefficients, array<f64, 64>& 
         inverse_dc_only(coefficients, samples)) [[unlikely]]
         return;
     if constexpr (reuse_mirrored_products) {
-#if defined(__clang__) && defined(__linux__) && defined(__x86_64__)
+#if defined(__clang__) && defined(__linux__) && defined(__x86_64__) && ! defined(__FMA__) && \
+    ! defined(__FMA4__) && ! defined(__AVX512F__)
         if (__builtin_cpu_supports("avx2")) {
             inverse_mirrored_avx2(coefficients, samples);
             return;
