@@ -55,14 +55,8 @@ struct FftSession {
     Workspace<T>       scratch;
     Vector<Complex<T>> input, output, half;
     Vector<T>          real_input, real_output, copy_re, copy_im;
-    auto               source() const {
-        return rstd::slice<Complex<T>>::from_raw_parts(
-            input.as_slice().as_raw_ptr() + offset + cursor * n, usize(n));
-    }
-    auto destination() {
-        return rstd::mut_ref<Complex<T>[]>::from_raw_parts(
-            output.as_mut_slice().as_raw_ptr() + offset, usize(n));
-    }
+    auto source() const { return input.as_slice().subslice(usize(offset + cursor * n), usize(n)); }
+    auto destination() { return output.deref_mut().subslice(usize(offset), usize(n)); }
     void execute() {
         auto src = source();
         auto dst = destination();
@@ -75,22 +69,21 @@ struct FftSession {
             plan.forward_in_place(dst, scratch).unwrap();
             break;
         case Operation::RealForward:
-            real.forward(real_input.as_slice(), half.as_mut_slice().as_mut_ref(), scratch).unwrap();
+            real.forward(real_input.as_slice(), half.deref_mut(), scratch).unwrap();
             break;
         case Operation::RealInverse:
-            real.inverse(half.as_slice(), real_output.as_mut_slice().as_mut_ref(), scratch)
-                .unwrap();
+            real.inverse(half.as_slice(), real_output.deref_mut(), scratch).unwrap();
             break;
         case Operation::Copy: {
-            auto* re = copy_re.as_mut_slice().as_raw_ptr();
-            auto* im = copy_im.as_mut_slice().as_raw_ptr();
-            for (size_t i = 0; i < n; ++i) {
-                re[i] = src[usize(i)].re;
-                im[i] = src[usize(i)].im;
+            auto re = copy_re.deref_mut();
+            auto im = copy_im.deref_mut();
+            for (usize i {}; i < usize(n); ++i) {
+                re[i] = src[i].re;
+                im[i] = src[i].im;
             }
             rstd::hint::black_box(copy_re.as_slice());
             rstd::hint::black_box(copy_im.as_slice());
-            for (size_t i = 0; i < n; ++i) dst[usize(i)] = { re[i], im[i] };
+            for (usize i {}; i < usize(n); ++i) dst[i] = { re[i], im[i] };
             break;
         }
         default: break;
@@ -247,7 +240,7 @@ void cases(Suite& suite) {
     add<T>(suite, 65536, Operation::Forward, Backend::Auto, 64, 1);
 }
 int main(int argc, const char* const* argv) {
-    rstd::env::args_init(argc, argv);
+    [[unsafe]] { rstd::env::args_init(argc, argv); }
     RunnerOptions options;
     options.sampling.epochs            = usize(9);
     options.repeats                    = u64(3);

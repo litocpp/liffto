@@ -54,38 +54,27 @@ class FftPlan {
         const auto data = coefficients_.as_slice();
         for (size_t s = 0; s < stage_count_; ++s) {
             const auto& stage = stages_[usize(s)];
-            for (size_t base = 0; base < m_; base += 2 * stage.half)
-                butterfly<T, Vector, Inverse>(
-                    re.subslice(usize(base), usize(2 * stage.half)),
-                    im.subslice(usize(base), usize(2 * stage.half)),
-                    data.subslice(usize(stage.offset), usize(stage.half)),
-                    data.subslice(usize(twiddles_ + stage.offset), usize(stage.half)),
-                    stage.half);
+            butterfly_stage<T, Vector, Inverse>(
+                re,
+                im,
+                data.subslice(usize(stage.offset), usize(stage.half)),
+                data.subslice(usize(twiddles_ + stage.offset), usize(stage.half)));
         }
     }
     template<bool Vector>
     void transform(mut_ref<T[]> re, mut_ref<T[]> im) const {
+        if (m_ == n_) return radix<Vector>(re, im);
         const auto data = coefficients_.as_slice();
-        if (m_ != n_)
-            multiply<T, Vector>(re,
-                                im,
-                                data.subslice(usize(chirp_), usize(n_)),
-                                data.subslice(usize(chirp_ + n_), usize(n_)),
-                                n_);
+        const auto cr   = data.subslice(usize(chirp_), usize(n_));
+        const auto ci   = data.subslice(usize(chirp_ + n_), usize(n_));
+        multiply<T, Vector>(re, im, cr, ci);
         radix<Vector>(re, im);
-        if (m_ != n_) {
-            multiply<T, Vector>(re,
-                                im,
-                                data.subslice(usize(spectrum_), usize(m_)),
-                                data.subslice(usize(spectrum_ + m_), usize(m_)),
-                                m_);
-            radix<Vector, true>(re, im);
-            multiply<T, Vector>(re,
-                                im,
-                                data.subslice(usize(chirp_), usize(n_)),
-                                data.subslice(usize(chirp_ + n_), usize(n_)),
-                                n_);
-        }
+        multiply<T, Vector>(re,
+                            im,
+                            data.subslice(usize(spectrum_), usize(m_)),
+                            data.subslice(usize(spectrum_ + m_), usize(m_)));
+        radix<Vector, true>(re, im);
+        multiply<T, Vector>(re, im, cr, ci);
     }
     template<typename Read, typename Write, typename W>
     auto execute(Read read, Write write, Workspace<T, W>& workspace, bool inverse) const

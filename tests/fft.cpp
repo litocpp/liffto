@@ -237,7 +237,7 @@ void verify(rstd::slice<Complex<T>> actual,
 template<typename T>
 void matrix() {
     Accuracy      accuracy;
-    size_t        lengths[] = { 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65 };
+    size_t        lengths[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65 };
     Normalization modes[]   = {
         Normalization::None, Normalization::Backward, Normalization::Forward, Normalization::Ortho
     };

@@ -26,9 +26,9 @@ constexpr array<array<double, 8>, 8> basis = {
 };
 
 constexpr auto transposed_basis = [] {
-    array<array<double, 8>, 8> transposed;
+    array<array<f64, 8>, 8> transposed;
     for (usize y {}; y < usize(8); ++y)
-        for (usize x {}; x < usize(8); ++x) transposed[x][y] = basis[y][x];
+        for (usize x {}; x < usize(8); ++x) transposed[x][y] = f64(basis[y][x]);
     return transposed;
 }();
 
@@ -74,7 +74,7 @@ inline void inverse_mirrored_rows(const array<f64, 64>& coefficients,
         for (unsigned k = 0; k < 8; ++k) {
             const auto coefficient = coefficients[usize(y * 8 + k)].to_primitive();
             for (unsigned x = 0; x < 4; ++x) {
-                const auto term = transposed_basis[usize(k)][usize(x)] * coefficient;
+                const auto term = transposed_basis[usize(k)][usize(x)].to_primitive() * coefficient;
                 low[usize(x)] += term;
                 high[usize(x)] += k % 2 == 0 ? term : -term;
             }
@@ -112,16 +112,17 @@ inline auto high_frequency_rows_zero(const array<f64, 64>& block) noexcept -> bo
     return true;
 }
 
-template<typename Output>
+template<typename Transform>
 [[gnu::always_inline]]
-inline void inverse_mirrored(const array<f64, 64>& coefficients, const Output& output) noexcept {
+inline void inverse_mirrored(const array<f64, 64>& coefficients,
+                             const Transform&      transform) noexcept {
     if (high_frequency_rows_zero<4>(coefficients)) {
         if (high_frequency_rows_zero<2>(coefficients))
-            inverse_mirrored_rows<2>(coefficients, output);
+            transform.template operator()<2>();
         else
-            inverse_mirrored_rows<4>(coefficients, output);
+            transform.template operator()<4>();
     } else {
-        inverse_mirrored_rows<8>(coefficients, output);
+        transform.template operator()<8>();
     }
 }
 
@@ -135,9 +136,41 @@ struct ArrayOutput {
 
 #if defined(__clang__) && defined(__linux__) && defined(__x86_64__) && ! defined(__FMA__) && \
     ! defined(__FMA4__) && ! defined(__AVX512F__)
+template<unsigned Rows>
+[[gnu::always_inline]]
+inline void inverse_avx2_rows(const array<f64, 64>& coefficients, mut_ref<f64[]> samples) noexcept {
+    using HalfRow = rstd::simd::Simd<f64, 4>;
+    using Row     = rstd::simd::Simd<f64, 8>;
+    array<Row, Rows> horizontal;
+    for (unsigned y = 0; y < Rows; ++y) {
+        auto low = HalfRow::splat(f64()), high = low;
+        for (unsigned k = 0; k < 8; ++k) {
+            const auto weight = HalfRow::from_slice(transposed_basis[usize(k)].as_slice());
+            const auto term   = weight * HalfRow::splat(coefficients[usize(y * 8 + k)]);
+            low               = low + term;
+            high              = high + (k % 2 == 0 ? term : -term);
+        }
+        horizontal[usize(y)] = low.concat(high.swizzle<3, 2, 1, 0>());
+    }
+    for (unsigned y = 0; y < 4; ++y) {
+        auto low = Row::splat(f64()), high = low;
+        for (unsigned k = 0; k < Rows; ++k) {
+            const auto term = Row::splat(f64(basis[usize(y)][usize(k)])) * horizontal[usize(k)];
+            low             = low + term;
+            high            = high + (k % 2 == 0 ? term : -term);
+        }
+        low.copy_to_slice(samples.subslice(usize(y * 8), usize(8)));
+        high.copy_to_slice(samples.subslice(usize((7 - y) * 8), usize(8)));
+    }
+}
+
 [[gnu::target("avx2,no-fma")]]
 void inverse_mirrored_avx2(const array<f64, 64>& coefficients, array<f64, 64>& samples) noexcept {
-    inverse_mirrored(coefficients, ArrayOutput { samples });
+    inverse_mirrored(coefficients,
+                     [&]<unsigned Rows> [[gnu::always_inline]]
+                     () noexcept {
+                         inverse_avx2_rows<Rows>(coefficients, samples.as_mut_slice());
+                     });
 }
 #endif
 
@@ -185,16 +218,24 @@ export void inverse_dct_8x8(const array<f64, 64>& coefficients, array<f64, 64>& 
             return;
         }
 #endif
-        inverse_mirrored(coefficients, ArrayOutput { samples });
+        inverse_mirrored(coefficients,
+                         [&]<unsigned Rows> [[gnu::always_inline]]
+                         () noexcept {
+                             inverse_mirrored_rows<Rows>(coefficients, ArrayOutput { samples });
+                         });
         return;
     }
     array<array<double, 8>, 8> horizontal;
+#if defined(__clang__) && defined(__AVX512F__)
+    // Vectorizing across rows introduces strided gathers and scatters on AVX-512.
+#pragma clang loop vectorize(disable)
+#endif
     for (unsigned y = 0; y < 8; ++y) {
         array<double, 8> row {};
         for (unsigned k = 0; k < 8; ++k) {
             const auto coefficient = coefficients[usize(y * 8 + k)].to_primitive();
             for (unsigned x = 0; x < 8; ++x)
-                row[usize(x)] += transposed_basis[usize(k)][usize(x)] * coefficient;
+                row[usize(x)] += transposed_basis[usize(k)][usize(x)].to_primitive() * coefficient;
         }
         horizontal[usize(y)] = row;
     }
