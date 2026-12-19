@@ -200,6 +200,31 @@ constexpr auto reduced_basis() noexcept -> ReducedBasis<Size> {
     return result;
 }
 
+// Transform rows into columns so the second pass uses the same contiguous reads.
+static void forward_rows(const array<f64, 64>& input, array<f64, 64>& output) noexcept {
+    for (unsigned y = 0; y < 8; ++y) {
+        array<double, 4> sums, differences;
+        for (unsigned x = 0; x < 4; ++x) {
+            const auto left       = input[usize(y * 8 + x)].to_primitive();
+            const auto right      = input[usize(y * 8 + 7 - x)].to_primitive();
+            sums[usize(x)]        = left + right;
+            differences[usize(x)] = left - right;
+        }
+        for (unsigned k = 0; k < 8; ++k) {
+            const auto& values = k % 2 == 0 ? sums : differences;
+            double      sum    = 0;
+            for (unsigned x = 0; x < 4; ++x) sum += values[usize(x)] * basis[usize(x)][usize(k)];
+            output[usize(k * 8 + y)] = f64(sum);
+        }
+    }
+}
+
+export void forward_dct_8x8(const array<f64, 64>& samples, array<f64, 64>& coefficients) noexcept {
+    array<f64, 64> horizontal;
+    forward_rows(samples, horizontal);
+    forward_rows(horizontal, coefficients);
+}
+
 // A block with only a DC coefficient has the same value in every sample.
 export constexpr auto inverse_dct_8x8_dc(f64 dc) noexcept -> f64 {
     return inverse_dc_sample(dc);

@@ -8,6 +8,20 @@ template<typename T>
 using Vector = ::alloc::vec::Vec<T>;
 static_assert(__LDBL_MANT_DIG__ > 53);
 constexpr long double tau = 6.283185307179586476925286766559005768L;
+TEST(Dct, Forward8x8) {
+    array<f64, 64> samples, coefficients;
+    for (auto& value : samples) value = f64(125);
+    forward_dct_8x8(samples, coefficients);
+    EXPECT_LE((coefficients[usize()] - f64(1000)).abs(), f64(1e-12));
+    for (usize i(1); i < usize(64); ++i) EXPECT_LE(coefficients[i].abs(), f64(1e-12));
+    for (usize i {}; i < usize(64); ++i)
+        samples[i] = f64(static_cast<int>((i.to_primitive() * 97) % 256) - 128);
+    auto in_place = samples;
+    forward_dct_8x8(in_place, in_place);
+    inverse_dct_8x8(in_place, in_place);
+    for (usize i {}; i < usize(64); ++i) EXPECT_LE((in_place[i] - samples[i]).abs(), f64(1e-12));
+}
+
 TEST(Dct, Inverse8x8) {
     array<f64, 64> coefficients {};
     array<f64, 64> samples {};
