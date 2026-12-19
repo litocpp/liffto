@@ -1,3 +1,12 @@
+<release version="0.1.3" date="2026-12-19">
+  <description>
+    <ul>
+      <li>Use unaligned SIMD loads and stores in FFT butterfly stages.</li>
+      <li>Vectorize row transforms in the AVX2 implementation of inverse_dct_8x8.</li>
+      <li>Fix compilation when the target already enables FMA, FMA4 or AVX-512F.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.2" date="2026-12-11">
   <description>
     <ul>
