@@ -106,8 +106,7 @@ struct FailingAllocator {
 namespace rstd
 {
 template<>
-struct Impl<alloc::Allocator, FailingAllocator>
-    : DefaultInImpl<alloc::Allocator, FailingAllocator> {
+struct Impl<alloc::Allocator, FailingAllocator> : ImplBase<FailingAllocator> {
     auto allocate(alloc::Layout layout) const -> Result<alloc::Allocation, alloc::AllocError> {
         return this->self().allocate(layout);
     }
